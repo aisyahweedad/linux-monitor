@@ -1,0 +1,782 @@
+import os
+import secrets
+
+import time
+
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+
+from security import (
+    init_security,
+    is_account_locked,
+    record_failed_attempt,
+    reset_login_attempts,
+    SESSION_TIMEOUT
+)
+
+from functools import wraps
+from hmac import compare_digest
+
+from datetime import datetime, timedelta
+from flask import send_file
+
+from reports import (
+    MALAYSIA_TZ,
+    generate_report,
+    export_csv,
+    export_pdf
+)
+
+from flask import (
+    Flask,
+    render_template,
+    jsonify,
+    redirect,
+    url_for,
+    request,
+    flash,
+    abort,
+    session
+)
+
+from flask_login import (
+    LoginManager,
+    UserMixin,
+    login_user,
+    login_required,
+    logout_user,
+    current_user
+)
+
+from dotenv import load_dotenv
+
+from ssh_monitor import get_all_workstations
+
+from database import (
+    get_workstations,
+    get_monitoring_history
+)
+
+from alerts import (
+    get_alerts,
+    get_active_alert_count
+)
+
+from users import (
+    init_users,
+    authenticate_user,
+    get_user_by_id,
+    get_all_users,
+    create_user,
+    update_user_role,
+    delete_user,
+    record_login_activity,
+    get_login_logs
+)
+
+
+# ==========================================
+# APPLICATION CONFIGURATION
+# ==========================================
+
+load_dotenv()
+
+app = Flask(__name__)
+
+app.config["SECRET_KEY"] = os.environ["SECRET_KEY"]
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+init_users()
+
+init_security()
+
+limiter = Limiter(
+    key_func=get_remote_address,
+    app=app,
+    default_limits=[],
+    storage_uri="memory://"
+)
+
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+
+# ==========================================
+# LOGIN MANAGER
+# ==========================================
+
+login_manager = LoginManager()
+login_manager.init_app(app)
+login_manager.login_view = "login"
+
+
+# ==========================================
+# USER ACCOUNT MODEL
+# ==========================================
+
+class User(UserMixin):
+
+    def __init__(self, user_data):
+
+        self.id = str(user_data["id"])
+        self.username = user_data["username"]
+        self.role = user_data["role"]
+
+
+@login_manager.user_loader
+def load_user(user_id):
+
+    if not user_id.isdecimal():
+        return None
+
+    user_data = get_user_by_id(int(user_id))
+
+    if user_data:
+        return User(user_data)
+
+    return None
+
+
+# ==========================================
+# ADMIN ACCESS CONTROL
+# ==========================================
+
+def admin_required(function):
+
+    @wraps(function)
+    @login_required
+    def decorated_function(*args, **kwargs):
+
+        if current_user.role != "Admin":
+
+            abort(403)
+
+        return function(*args, **kwargs)
+
+    return decorated_function
+
+
+# ==========================================
+# USER MANAGEMENT FORM SECURITY
+# ==========================================
+
+@app.context_processor
+def inject_csrf_token():
+
+    if "csrf_token" not in session:
+
+        session["csrf_token"] = secrets.token_hex(32)
+
+    return {
+        "csrf_token": session["csrf_token"]
+    }
+
+
+def verify_csrf():
+
+    expected = session.get("csrf_token", "")
+    supplied = request.form.get("csrf_token", "")
+
+    if not expected or not compare_digest(
+        expected.encode("utf-8"),
+        supplied.encode("utf-8")
+    ):
+
+        abort(400)
+
+
+# ==========================================
+# SECURE LOGIN PAGE
+# ==========================================
+
+@app.route("/login", methods=["GET", "POST"])
+@limiter.limit(
+    "20 per minute",
+    methods=["POST"]
+)
+def login():
+
+    if current_user.is_authenticated:
+
+        return redirect(url_for("home"))
+
+    if request.method == "POST":
+
+        username = request.form.get(
+            "username", ""
+        ).strip()
+
+        password = request.form.get(
+            "password", ""
+        )
+
+        if not username or len(username) > 64 or len(password) > 128:
+
+            flash("Invalid username or password.")
+
+            return render_template("login.html")
+
+        # Check temporary account lockout
+        if is_account_locked(username):
+
+            record_login_activity(
+                username,
+                "Login Blocked"
+            )
+
+            flash(
+                "Too many failed login attempts. "
+                "Please try again later."
+            )
+
+            return render_template("login.html")
+
+        # Authenticate user
+        user_data = authenticate_user(
+            username,
+            password
+        )
+
+        if user_data:
+
+            reset_login_attempts(username)
+
+            session.clear()
+
+            login_user(User(user_data))
+
+            session["last_activity"] = int(time.time())
+
+            record_login_activity(
+                username,
+                "Login Successful"
+            )
+
+            return redirect(url_for("home"))
+
+        # Record failed login
+        record_login_activity(
+            username,
+            "Login Failed"
+        )
+
+        locked = record_failed_attempt(username)
+
+        if locked:
+
+            record_login_activity(
+                username,
+                "Account Temporarily Locked"
+            )
+
+            flash(
+                "Too many failed login attempts. "
+                "Please try again in 15 minutes."
+            )
+
+        else:
+
+            flash("Invalid username or password.")
+
+    return render_template("login.html")
+
+
+# ==========================================
+# LOGOUT
+# ==========================================
+
+@app.route("/logout", methods=["POST"])
+@login_required
+def logout():
+
+    record_login_activity(
+        current_user.username,
+        "Logout"
+    )
+
+    logout_user()
+    session.clear()
+
+    return redirect(url_for("login"))
+
+
+# ==========================================
+# LIVE DASHBOARD
+# ==========================================
+
+@app.route("/")
+@login_required
+def home():
+
+    return render_template("index.html")
+
+
+# ==========================================
+# WORKSTATION MONITORING API
+# ==========================================
+
+@app.route("/api/workstations")
+@login_required
+def workstation_api():
+
+    return jsonify(get_all_workstations())
+
+
+# ==========================================
+# MONITORING HISTORY PAGE
+# ==========================================
+
+@app.route("/history")
+@login_required
+def history():
+
+    return render_template(
+        "history.html",
+        workstations=get_workstations()
+    )
+
+
+# ==========================================
+# HISTORICAL MONITORING API
+# ==========================================
+
+@app.route("/api/history")
+@login_required
+def history_api():
+
+    workstation = request.args.get(
+        "workstation", ""
+    )
+
+    records = get_monitoring_history(
+        workstation,
+        limit=100
+    )
+
+    return jsonify(records)
+
+
+# ==========================================
+# ALERTS PAGE
+# ==========================================
+
+@app.route("/alerts")
+@login_required
+def alerts_page():
+
+    return render_template("alerts.html")
+
+
+# ==========================================
+# ALERTS API
+# ==========================================
+
+@app.route("/api/alerts")
+@login_required
+def alerts_api():
+
+    return jsonify(get_alerts())
+
+
+# ==========================================
+# ACTIVE ALERT COUNTER
+# ==========================================
+
+@app.route("/api/alerts/count")
+@login_required
+def alerts_count_api():
+
+    return jsonify({
+        "count": get_active_alert_count()
+    })
+
+
+# ==========================================
+# USER MANAGEMENT PAGE
+# ==========================================
+
+@app.route("/users")
+@admin_required
+def users_page():
+
+    return render_template(
+        "users.html",
+        users=get_all_users()
+    )
+
+
+# ==========================================
+# CREATE USER ACCOUNT
+# ==========================================
+
+@app.route("/users/create", methods=["POST"])
+@admin_required
+def create_user_route():
+
+    verify_csrf()
+
+    username = request.form.get("username", "")
+    password = request.form.get("password", "")
+    role = request.form.get("role", "Viewer")
+
+    success, message = create_user(
+        username,
+        password,
+        role
+    )
+
+    flash(
+        message,
+        "success" if success else "error"
+    )
+
+    return redirect(url_for("users_page"))
+
+
+# ==========================================
+# UPDATE USER ROLE
+# ==========================================
+
+@app.route(
+    "/users/<int:user_id>/role",
+    methods=["POST"]
+)
+@admin_required
+def update_user_role_route(user_id):
+
+    verify_csrf()
+
+    if str(user_id) == current_user.id:
+
+        flash(
+            "You cannot change your own role.",
+            "error"
+        )
+
+        return redirect(url_for("users_page"))
+
+    new_role = request.form.get("role", "")
+
+    success, message = update_user_role(
+        user_id,
+        new_role
+    )
+
+    flash(
+        message,
+        "success" if success else "error"
+    )
+
+    return redirect(url_for("users_page"))
+
+
+# ==========================================
+# DELETE USER ACCOUNT
+# ==========================================
+
+@app.route(
+    "/users/<int:user_id>/delete",
+    methods=["POST"]
+)
+@admin_required
+def delete_user_route(user_id):
+
+    verify_csrf()
+
+    if str(user_id) == current_user.id:
+
+        flash(
+            "You cannot delete your own account.",
+            "error"
+        )
+
+        return redirect(url_for("users_page"))
+
+    success, message = delete_user(user_id)
+
+    flash(
+        message,
+        "success" if success else "error"
+    )
+
+    return redirect(url_for("users_page"))
+
+
+# ==========================================
+# LOGIN ACTIVITY PAGE
+# ==========================================
+
+@app.route("/login-activity")
+@admin_required
+def login_activity():
+
+    return render_template(
+        "login_activity.html",
+        logs=get_login_logs()
+    )
+
+
+# ==========================================
+# ACCESS DENIED
+# ==========================================
+
+@app.errorhandler(403)
+def access_denied(error):
+
+    return (
+        "<h1>403 - Access Denied</h1>"
+        "<p>You do not have permission to access "
+        "this page.</p>"
+        '<a href="/">Return to Dashboard</a>',
+        403
+    )
+
+
+# ==========================================
+# START FLASK APPLICATION
+# ==========================================
+
+# ==========================================
+# REPORT FILTERS
+# ==========================================
+
+def get_report_filters():
+
+    today = datetime.now(MALAYSIA_TZ).date()
+
+    workstation = request.args.get(
+        "workstation", "all"
+    )
+
+    start_date = request.args.get(
+        "start_date",
+        (today - timedelta(days=6)).isoformat()
+    )
+
+    end_date = request.args.get(
+        "end_date",
+        today.isoformat()
+    )
+
+    valid_names = [
+        ws["name"] for ws in get_workstations()
+    ]
+
+    if workstation != "all" and workstation not in valid_names:
+        raise ValueError("Invalid workstation.")
+
+    start = datetime.strptime(start_date, "%Y-%m-%d").date()
+    end = datetime.strptime(end_date, "%Y-%m-%d").date()
+
+    if start > end:
+        raise ValueError("Start date cannot be after end date.")
+
+    if (end - start).days > 365:
+        raise ValueError("Please select a maximum range of 366 days.")
+
+    return workstation, start_date, end_date
+
+
+# ==========================================
+# REPORTS PAGE
+# ==========================================
+
+@app.route("/reports")
+@login_required
+def reports_page():
+
+    today = datetime.now(MALAYSIA_TZ).date()
+
+    return render_template(
+        "reports.html",
+        workstations=get_workstations(),
+        start_date=(today - timedelta(days=6)).isoformat(),
+        end_date=today.isoformat()
+    )
+
+
+# ==========================================
+# REPORT GENERATION API
+# ==========================================
+
+@app.route("/api/reports")
+@login_required
+def reports_api():
+
+    try:
+
+        workstation, start_date, end_date = get_report_filters()
+
+        report = generate_report(
+            workstation,
+            start_date,
+            end_date
+        )
+
+        return jsonify(report)
+
+    except ValueError as error:
+
+        return jsonify({
+            "error": str(error)
+        }), 400
+
+
+# ==========================================
+# DOWNLOAD CSV REPORT
+# ==========================================
+
+@app.route("/reports/export/csv")
+@login_required
+def download_csv():
+
+    try:
+
+        workstation, start_date, end_date = get_report_filters()
+
+        report = generate_report(
+            workstation,
+            start_date,
+            end_date
+        )
+
+        return send_file(
+            export_csv(report),
+            mimetype="text/csv",
+            as_attachment=True,
+            download_name=f"monitoring_{start_date}_{end_date}.csv"
+        )
+
+    except ValueError as error:
+
+        return str(error), 400
+
+
+# ==========================================
+# DOWNLOAD PDF REPORT
+# ==========================================
+
+@app.route("/reports/export/pdf")
+@login_required
+def download_pdf():
+
+    try:
+
+        workstation, start_date, end_date = get_report_filters()
+
+        report = generate_report(
+            workstation,
+            start_date,
+            end_date
+        )
+
+        return send_file(
+            export_pdf(report),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=f"monitoring_{start_date}_{end_date}.pdf"
+        )
+
+    except ValueError as error:
+
+        return str(error), 400
+# ==========================================
+# AUTOMATIC SESSION TIMEOUT
+# ==========================================
+
+@app.before_request
+def check_session_timeout():
+
+    if not current_user.is_authenticated:
+
+        return
+
+    current_time = int(time.time())
+
+    last_activity = session.get("last_activity")
+
+    if last_activity is None:
+
+        session["last_activity"] = current_time
+
+        return
+
+    if current_time - last_activity >= SESSION_TIMEOUT:
+
+        username = current_user.username
+
+        record_login_activity(
+            username,
+            "Session Expired"
+        )
+
+        logout_user()
+
+        session.clear()
+
+        if request.path.startswith("/api/"):
+
+            return jsonify({
+                "error": "Session expired."
+            }), 401
+
+        flash(
+            "Your session has expired. "
+            "Please log in again."
+        )
+
+        return redirect(url_for("login"))
+
+    # Background monitoring requests must not
+    # extend the session lifetime.
+
+    if not request.path.startswith(
+        ("/api/", "/static/")
+    ):
+
+        session["last_activity"] = current_time
+
+# ==========================================
+# HTTP SECURITY HEADERS
+# ==========================================
+
+@app.after_request
+def add_security_headers(response):
+
+    response.headers["X-Content-Type-Options"] = "nosniff"
+
+    response.headers["X-Frame-Options"] = "DENY"
+
+    response.headers["Referrer-Policy"] = "no-referrer"
+
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=()"
+    )
+
+    response.headers["Cache-Control"] = (
+        "no-store, no-cache, must-revalidate"
+    )
+
+    return response
+
+
+# ==========================================
+# TOO MANY REQUESTS ERROR
+# ==========================================
+
+@app.errorhandler(429)
+def too_many_requests(error):
+
+    return (
+        "<h1>429 - Too Many Requests</h1>"
+        "<p>Please wait before trying again.</p>"
+        '<a href="/login">Return to Login</a>',
+        429
+    )
+
+if __name__ == "__main__":
+
+    app.run(
+        host="127.0.0.1",
+        port=5000,
+        debug=False
+    )

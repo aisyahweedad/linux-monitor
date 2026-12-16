@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}Login | Linux Workstation Monitor{% endblock %}
+
+{% block body_class %}auth-page{% endblock %}
+
+{% block body %}
+
+    <main class="login-box">
+
+        <div class="auth-brand">
+            <div class="brand-text">
+                <span class="brand-title">Linux Workstation Monitor</span>
+                <span class="brand-sub">Workstation System</span>
+            </div>
+        </div>
+
+        <p class="subtitle">Sign in to continue</p>
+
+        {% include "_flash.html" %}
+
+        <form method="POST" action="{{ url_for('login') }}">
+
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="{{ csrf_token }}"
+            >
+
+            <label for="username">Username</label>
+
+            <input
+                type="text"
+                id="username"
+                name="username"
+                placeholder="Enter username"
+                autocomplete="username"
+                maxlength="64"
+                required
+            >
+
+            <label for="password">Password</label>
+
+            <input
+                type="password"
+                id="password"
+                name="password"
+                placeholder="Enter password"
+                autocomplete="current-password"
+                maxlength="128"
+                required
+            >
+
+            <div class="show-password">
+
+                <input
+                    type="checkbox"
+                    id="show_password"
+                    onchange="togglePassword()"
+                >
+
+                <label for="show_password">
+                    Show password
+                </label>
+
+            </div>
+
+            <button type="submit">Sign In</button>
+
+        </form>
+
+        <p class="notice">
+            Authorized users only. All access attempts are recorded.
+        </p>
+
+    </main>
+
+    <script>
+
+        function togglePassword() {
+
+            const field = document.getElementById("password");
+
+            field.type = document.getElementById("show_password").checked
+                ? "text"
+                : "password";
+
+        }
+
+    </script>
+
+{% endblock %}

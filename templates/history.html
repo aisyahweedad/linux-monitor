@@ -1,0 +1,393 @@
+{% extends "base.html" %}
+
+{% block title %}Monitoring History | Linux Workstation Monitor{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block page_title %}Monitoring History{% endblock %}
+
+{% block page_description %}Browse recorded RAM and disk usage for each monitored workstation.{% endblock %}
+
+{% block content %}
+
+    <div class="panel filter-panel">
+
+        <h2>Workstation Filter</h2>
+
+        <div class="filter-bar">
+
+            <div class="filter-field">
+
+                <label for="workstation">Workstation</label>
+
+                <select id="workstation">
+
+                    {% for ws in workstations %}
+
+                        <option value="{{ ws.name }}">
+                            {{ ws.name }}
+                        </option>
+
+                    {% endfor %}
+
+                </select>
+
+            </div>
+
+        </div>
+
+        <p id="message" class="message">
+            Loading monitoring history...
+        </p>
+
+    </div>
+
+
+    <div class="panel">
+
+        <h2>RAM Usage History</h2>
+
+        <div class="chart-container">
+            <canvas id="ramChart"></canvas>
+        </div>
+
+    </div>
+
+
+    <div class="panel">
+
+        <h2>Disk Usage History</h2>
+
+        <div class="chart-container">
+            <canvas id="diskChart"></canvas>
+        </div>
+
+    </div>
+
+
+    <div class="panel">
+
+        <h2>Monitoring Records</h2>
+
+        <div class="table-container">
+
+            <table>
+
+                <thead>
+
+                    <tr>
+                        <th>Date & Time</th>
+                        <th>RAM Usage</th>
+                        <th>Disk Usage</th>
+                        <th>Uptime</th>
+                    </tr>
+
+                </thead>
+
+                <tbody id="historyTable"></tbody>
+
+            </table>
+
+        </div>
+
+    </div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+
+let ramChart = null;
+let diskChart = null;
+let requestId = 0;
+
+
+function formatTime(timestamp) {
+
+    return new Date(
+        timestamp.replace(" ", "T") + "Z"
+    ).toLocaleString("en-MY", {
+        timeZone: "Asia/Kuala_Lumpur"
+    });
+
+}
+
+
+function formatPercentage(value) {
+
+    return value == null ? "N/A" : value + "%";
+
+}
+
+
+function createChart(canvasId, labels, values, label, color) {
+
+    return new Chart(document.getElementById(canvasId), {
+
+        type: "line",
+
+        data: {
+
+            labels: labels,
+
+            datasets: [{
+
+                label: label,
+
+                data: values,
+
+                borderColor: color,
+
+                backgroundColor: color + "20",
+
+                fill: true,
+
+                tension: 0.3,
+
+                pointRadius: 2
+
+            }]
+
+        },
+
+        options: {
+
+            responsive: true,
+
+            maintainAspectRatio: false,
+
+            scales: {
+
+                y: {
+
+                    min: 0,
+
+                    max: 100,
+
+                    ticks: {
+
+                        callback: value => value + "%"
+
+                    }
+
+                }
+
+            }
+
+        }
+
+    });
+
+}
+
+
+async function loadHistory() {
+
+    const currentRequest = ++requestId;
+
+    const workstation =
+        document.getElementById("workstation").value;
+
+    const message =
+        document.getElementById("message");
+
+    const table =
+        document.getElementById("historyTable");
+
+    try {
+
+        const response = await fetch(
+            "/api/history?workstation=" +
+            encodeURIComponent(workstation),
+            { cache: "no-store" }
+        );
+
+        if (response.redirected) {
+
+            window.location.href = response.url;
+            return;
+
+        }
+
+        if (!response.ok) {
+
+            throw new Error("Unable to retrieve history");
+
+        }
+
+        const records = await response.json();
+
+        if (currentRequest !== requestId) {
+            return;
+        }
+
+        table.innerHTML = "";
+
+        if (ramChart) {
+            ramChart.destroy();
+            ramChart = null;
+        }
+
+        if (diskChart) {
+            diskChart.destroy();
+            diskChart = null;
+        }
+
+        if (records.length === 0) {
+
+            message.textContent =
+                "No monitoring records available for this workstation.";
+
+            return;
+
+        }
+
+        message.textContent =
+            "Showing " + records.length +
+            " monitoring records (Malaysia Time).";
+
+
+        // Populate monitoring records table
+
+        records.forEach(record => {
+
+            const row = document.createElement("tr");
+
+            const values = [
+
+                formatTime(record.timestamp),
+
+                formatPercentage(record.ram_usage),
+
+                formatPercentage(record.disk_usage),
+
+                record.uptime || "N/A"
+
+            ];
+
+            values.forEach(value => {
+
+                const cell = document.createElement("td");
+
+                cell.textContent = value;
+
+                row.appendChild(cell);
+
+            });
+
+            table.appendChild(row);
+
+        });
+
+
+        // Arrange graph data from oldest to newest
+
+        const chronological = [...records].reverse();
+
+        const labels = chronological.map(
+            record => formatTime(record.timestamp)
+        );
+
+        const ramValues = chronological.map(
+            record => record.ram_usage
+        );
+
+        const diskValues = chronological.map(
+            record => record.disk_usage
+        );
+
+
+        // Create monitoring graphs
+
+        if (typeof Chart !== "undefined") {
+
+            ramChart = createChart(
+
+                "ramChart",
+
+                labels,
+
+                ramValues,
+
+                "RAM Usage (%)",
+
+                "#2563eb"
+
+            );
+
+            diskChart = createChart(
+
+                "diskChart",
+
+                labels,
+
+                diskValues,
+
+                "Disk Usage (%)",
+
+                "#16a34a"
+
+            );
+
+        } else {
+
+            message.textContent +=
+                " Charts unavailable. Monitoring records are shown below.";
+
+        }
+
+    } catch (error) {
+
+        if (currentRequest !== requestId) {
+            return;
+        }
+
+        console.error(error);
+
+        message.textContent =
+            "Failed to load monitoring history.";
+
+    }
+
+}
+
+
+document.getElementById("workstation")
+    .addEventListener("change", loadHistory);
+
+
+// Preselect workstation from query string
+
+const requestedWorkstation =
+    new URLSearchParams(window.location.search).get("workstation");
+
+if (requestedWorkstation) {
+
+    const selector = document.getElementById("workstation");
+
+    const exists = Array.from(selector.options)
+        .some(option => option.value === requestedWorkstation);
+
+    if (exists) {
+        selector.value = requestedWorkstation;
+    }
+}
+
+
+document.addEventListener("themechange", loadHistory);
+
+
+// Load history when page opens
+
+loadHistory();
+
+
+// Refresh history every 60 seconds
+
+setInterval(loadHistory, 60000);
+
+</script>
+{% endblock %}
+

@@ -1,0 +1,20 @@
+﻿# secrets
+.env
+
+# python
+venv/
+__pycache__/
+*.pyc
+
+# runtime data
+instance/
+logs/
+backups/
+backup_before_*/
+*.db
+*.sqlite
+*.sqlite3
+
+# reports/output
+test_report.csv
+test_report.pdf

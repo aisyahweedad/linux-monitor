@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>{% block title %}Linux Workstation Monitor{% endblock %}</title>
+
+    <script>
+        (function () {
+            try {
+                var theme = localStorage.getItem("theme");
+                if (theme === "dark" || theme === "light") {
+                    document.documentElement.setAttribute("data-theme", theme);
+                }
+            } catch (error) {
+                /* localStorage may be unavailable */
+            }
+        })();
+    </script>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+
+    {% block head %}{% endblock %}
+</head>
+
+<body class="{% block body_class %}{% endblock %}">
+
+{% block body %}
+
+{% include "_sidebar.html" %}
+
+<main class="container">
+
+    {% block page_header %}
+    <div class="page-head">
+        <div class="page-head-text">
+            <h2>{% block page_title %}{% endblock %}</h2>
+            <p>{% block page_description %}{% endblock %}</p>
+        </div>
+        {% block page_actions %}{% endblock %}
+    </div>
+    {% endblock %}
+
+    {% include "_flash.html" %}
+
+    {% block content %}{% endblock %}
+
+</main>
+
+<script>
+    (function () {
+        function applyChartTheme() {
+            if (!window.Chart) {
+                return;
+            }
+
+            var dark =
+                document.documentElement.getAttribute("data-theme") === "dark";
+
+            Chart.defaults.color = dark ? "#94a3b8" : "#64748b";
+            Chart.defaults.borderColor = dark
+                ? "rgba(148, 163, 184, 0.18)"
+                : "rgba(15, 23, 42, 0.08)";
+            Chart.defaults.font.family =
+                getComputedStyle(document.body).fontFamily;
+        }
+
+        window.applyChartTheme = applyChartTheme;
+        applyChartTheme();
+    })();
+</script>
+
+{% block scripts %}{% endblock %}
+
+{% endblock %}
+
+</body>
+</html>

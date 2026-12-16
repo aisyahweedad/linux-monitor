@@ -1,0 +1,669 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard | Linux Workstation Monitor{% endblock %}
+
+{% block page_title %}Dashboard{% endblock %}
+
+{% block page_description %}Real-time health and resource usage across your monitored Linux workstations.{% endblock %}
+
+{% block page_actions %}
+<div class="page-head-meta">
+    <span class="live-indicator is-waiting" id="liveIndicator">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span id="liveLabel">Connecting...</span>
+    </span>
+    <span class="page-updated">
+        Last updated: <span id="updated">&mdash;</span>
+    </span>
+</div>
+{% endblock %}
+
+{% block content %}
+
+<div class="refresh-banner" id="refreshBanner" role="status" aria-live="polite" hidden>
+    <span class="refresh-banner-dot" aria-hidden="true"></span>
+    <span id="refreshBannerText"></span>
+</div>
+
+
+    <section class="dash-section">
+
+        <div class="section-head">
+            <h3>Dashboard Overview</h3>
+        </div>
+
+        <div class="overview">
+
+            <div class="stat-card">
+                <span class="stat-label">Total Workstations</span>
+                <div class="stat-value" id="totalCount">0</div>
+            </div>
+
+            <div class="stat-card green">
+                <span class="stat-label">Online</span>
+                <div class="stat-value" id="onlineCount">0</div>
+            </div>
+
+            <div class="stat-card red">
+                <span class="stat-label">Offline</span>
+                <div class="stat-value" id="offlineCount">0</div>
+            </div>
+
+            <div class="stat-card blue">
+                <span class="stat-label">Active Alerts</span>
+                <div class="stat-value" id="overviewAlerts">0</div>
+            </div>
+
+        </div>
+
+    </section>
+
+
+    <section class="dash-section">
+
+        <div class="section-head">
+            <h3>Connected Workstations</h3>
+        </div>
+
+        <div id="workstations" class="ws-grid">
+            <div class="empty-state">
+                Loading workstation information...
+            </div>
+        </div>
+
+    </section>
+
+
+    <section class="dash-section">
+
+        <div class="section-head">
+            <h3>Workstation Comparison</h3>
+        </div>
+        <p class="muted comparison-sub">Performance comparison between reachable workstations.</p>
+
+        <div class="panel comparison-panel" id="comparisonPanel">
+            <div class="empty-note">Loading comparison...</div>
+        </div>
+
+    </section>
+
+
+    <section class="dash-section">
+
+        <div class="section-head">
+            <h3>Recent Alerts</h3>
+            <a href="/alerts" class="section-link">View all alerts</a>
+        </div>
+
+        <div id="recentAlerts" class="recent-alerts">
+            <div class="empty-note">Loading recent alerts...</div>
+        </div>
+
+    </section>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+
+const THRESHOLDS = {
+    cpu: { warning: {{ thresholds.cpu_warning }}, critical: {{ thresholds.cpu_critical }} },
+    ram: { warning: {{ thresholds.ram_warning }}, critical: {{ thresholds.ram_critical }} },
+    disk: { warning: {{ thresholds.disk_warning }}, critical: {{ thresholds.disk_critical }} }
+};
+
+const ICONS = {
+    workstation: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg>',
+    cpu: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"></rect><path d="M10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3"></path></svg>',
+    ram: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="8" width="20" height="8" rx="1.5"></rect><path d="M6 16v3M10 16v3M14 16v3M18 16v3"></path></svg>',
+    disk: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 14h18"></path><circle cx="17" cy="17" r="1"></circle></svg>',
+    uptime: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>',
+    info: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg>',
+    arrow: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>'
+};
+
+let refreshInProgress = false;
+let lastWorkstationUpdate = null;
+
+function createIcon(name, className) {
+
+    const icon = document.createElement("span");
+    icon.className = className;
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = ICONS[name] || "";
+
+    return icon;
+}
+
+function metricState(value, type) {
+
+    if (value == null) {
+        return "na";
+    }
+
+    const limits = THRESHOLDS[type];
+
+    if (value >= limits.critical) {
+        return "crit";
+    }
+
+    if (value >= limits.warning) {
+        return "warn";
+    }
+
+    return "";
+}
+
+function createMetric(label, value, type) {
+
+    const metric = document.createElement("div");
+    metric.className = "metric";
+
+    const top = document.createElement("div");
+    top.className = "metric-top";
+
+    const name = document.createElement("span");
+    name.className = "metric-label";
+    name.appendChild(createIcon(type, "metric-icon"));
+    name.appendChild(document.createTextNode(label));
+
+    const reading = document.createElement("span");
+    reading.className = "metric-val";
+    reading.textContent = value == null ? "N/A" : value + "%";
+
+    top.appendChild(name);
+    top.appendChild(reading);
+
+    const bar = document.createElement("div");
+    bar.className = "bar";
+
+    const fill = document.createElement("span");
+    fill.className = metricState(value, type);
+
+    if (value != null) {
+        fill.style.width = Math.max(0, Math.min(100, value)) + "%";
+    }
+
+    bar.appendChild(fill);
+
+    metric.appendChild(top);
+    metric.appendChild(bar);
+
+    return metric;
+}
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function comparisonCell(value, type) {
+    const v = (value === null || value === undefined || value === "") ? null : Number(value);
+    const label = v === null || Number.isNaN(v) ? "N/A" : v + "%";
+    const cls = (v === null || Number.isNaN(v)) ? "" : metricState(v, type);
+    const width = (v === null || Number.isNaN(v)) ? 0 : Math.max(0, Math.min(100, v));
+    return `<td>
+        <div class="compare-num">${label}</div>
+        <div class="bar compare-bar"><span class="${cls}" style="width:${width}%"></span></div>
+    </td>`;
+}
+
+function comparisonRow(label, aVal, bVal) {
+    const type = label.startsWith("CPU") ? "cpu" : label.startsWith("RAM") ? "ram" : "disk";
+    return `<tr>
+        <th class="compare-metric-name">${label}</th>
+        ${comparisonCell(aVal, type)}
+        ${comparisonCell(bVal, type)}
+    </tr>`;
+}
+
+function renderComparison(workstations) {
+    const panel = document.getElementById("comparisonPanel");
+    if (!panel) return;
+
+    const online = workstations.filter(ws => ws.status === "Online");
+    panel.innerHTML = "";
+
+    if (online.length < 2) {
+        const note = document.createElement("div");
+        note.className = "empty-note";
+        note.textContent = online.length === 1
+            ? "Need at least two reachable workstations to compare. Only " + online[0].name + " is currently online."
+            : "No reachable workstations available for comparison.";
+        panel.appendChild(note);
+        return;
+    }
+
+    const a = online[0];
+    const b = online[1];
+
+    const wrap = document.createElement("div");
+    wrap.className = "table-container";
+    wrap.innerHTML = `
+        <table class="comparison-table">
+            <thead>
+                <tr>
+                    <th>Metric</th>
+                    <th>${escapeHtml(a.name)}</th>
+                    <th>${escapeHtml(b.name)}</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${comparisonRow("CPU Usage", a.cpu, b.cpu)}
+                ${comparisonRow("RAM Usage", a.ram, b.ram)}
+                ${comparisonRow("Disk Usage", a.disk, b.disk)}
+            </tbody>
+        </table>
+    `;
+    panel.appendChild(wrap);
+}
+
+function createWorkstation(ws) {
+
+    const isOnline = ws.status === "Online";
+
+    const card = document.createElement("article");
+    card.className = "ws-card" + (isOnline ? "" : " is-offline");
+
+    const head = document.createElement("div");
+    head.className = "ws-card-head";
+
+    const identity = document.createElement("div");
+    identity.className = "ws-identity";
+
+    const title = document.createElement("h3");
+    title.className = "ws-name";
+    title.textContent = ws.name;
+
+    const hostname = document.createElement("p");
+    hostname.className = "ws-host";
+    hostname.textContent = "Hostname: " + (ws.hostname || "N/A");
+
+    identity.appendChild(title);
+    identity.appendChild(hostname);
+
+    const status = document.createElement("span");
+    status.className = "status-pill " + (isOnline ? "online" : "offline");
+    status.textContent = ws.status;
+
+    head.appendChild(createIcon("workstation", "ws-card-icon"));
+    head.appendChild(identity);
+    head.appendChild(status);
+
+    const offlineNote = document.createElement("div");
+    offlineNote.className = "ws-offline-note";
+    offlineNote.appendChild(createIcon("info", "ws-offline-icon"));
+
+    const offlineText = document.createElement("p");
+    offlineText.className = "ws-offline-text";
+    offlineText.textContent =
+        "Monitoring data is unavailable because the SSH connection failed. " +
+        "The workstation may be powered off, or this could be a network, " +
+        "authentication, or SSH configuration issue.";
+
+    offlineNote.appendChild(offlineText);
+
+    const metrics = document.createElement("div");
+    metrics.className = "metrics";
+
+    metrics.appendChild(createMetric("CPU Usage", ws.cpu, "cpu"));
+    metrics.appendChild(createMetric("RAM Usage", ws.ram, "ram"));
+    metrics.appendChild(createMetric("Disk Usage", ws.disk, "disk"));
+
+    const foot = document.createElement("div");
+    foot.className = "ws-foot";
+
+    const uptimeLabel = document.createElement("span");
+    uptimeLabel.className = "ws-foot-label";
+    uptimeLabel.appendChild(createIcon("uptime", "ws-foot-icon"));
+    uptimeLabel.appendChild(document.createTextNode("Uptime"));
+
+    const uptimeValue = document.createElement("strong");
+    uptimeValue.textContent = ws.uptime || "N/A";
+
+    foot.appendChild(uptimeLabel);
+    foot.appendChild(uptimeValue);
+
+    const meta = document.createElement("div");
+    meta.className = "ws-card-meta";
+
+    const lastCollected = document.createElement("span");
+    lastCollected.className = "ws-last-collected";
+
+    if (isOnline) {
+
+        lastCollected.textContent = ws.last_collected
+            ? "Last collection: " + formatAlertTime(ws.last_collected)
+            : "No collection data yet";
+
+    } else {
+
+        lastCollected.textContent = ws.last_collected
+            ? "Last seen online: " + formatAlertTime(ws.last_collected)
+            : "Last seen online: Unavailable";
+
+    }
+
+    const historyLink = document.createElement("a");
+    historyLink.className = "ws-history-link";
+    historyLink.href = "/history?workstation=" + encodeURIComponent(ws.name);
+    historyLink.appendChild(document.createTextNode("View Monitoring History"));
+    historyLink.appendChild(createIcon("arrow", "ws-link-icon"));
+
+    meta.appendChild(lastCollected);
+    meta.appendChild(historyLink);
+
+    card.appendChild(head);
+
+    if (!isOnline) {
+        card.appendChild(offlineNote);
+    }
+
+    card.appendChild(metrics);
+    card.appendChild(foot);
+    card.appendChild(meta);
+
+    return card;
+}
+
+function formatAlertTime(timestamp) {
+
+    if (!timestamp) {
+        return "-";
+    }
+
+    return new Date(
+        timestamp.replace(" ", "T") + "Z"
+    ).toLocaleString("en-MY", {
+        timeZone: "Asia/Kuala_Lumpur"
+    });
+}
+
+function createAlertRow(alert) {
+
+    const row = document.createElement("div");
+    row.className = "alert-row";
+
+    const severity = document.createElement("span");
+    severity.className = "badge " + (alert.severity || "").toLowerCase();
+    severity.textContent = alert.severity || "Unknown";
+
+    const main = document.createElement("div");
+    main.className = "alert-main";
+
+    const message = document.createElement("p");
+    message.className = "alert-msg";
+    message.textContent = alert.message || "No message";
+
+    const meta = document.createElement("span");
+    meta.className = "alert-meta";
+    meta.textContent = [
+        alert.workstation_name || "Unknown",
+        alert.alert_type || "",
+        formatAlertTime(alert.created_at)
+    ].filter(Boolean).join(" \u00B7 ");
+
+    main.appendChild(message);
+    main.appendChild(meta);
+
+    const status = document.createElement("span");
+    status.className = "badge " + (alert.status || "").toLowerCase();
+    status.textContent = alert.status || "Unknown";
+
+    row.appendChild(severity);
+    row.appendChild(main);
+    row.appendChild(status);
+
+    return row;
+}
+
+function setLive(state, label) {
+
+    const indicator = document.getElementById("liveIndicator");
+
+    indicator.classList.remove(
+        "is-live",
+        "is-refreshing",
+        "is-down",
+        "is-waiting"
+    );
+    indicator.classList.add(state);
+
+    document.getElementById("liveLabel").textContent = label;
+}
+
+async function loadWorkstations() {
+
+    try {
+
+        const response = await fetch("/api/workstations", {
+            cache: "no-store"
+        });
+
+        if (response.redirected) {
+
+            window.location.href = response.url;
+            return false;
+
+        }
+
+        if (!response.ok) {
+            throw new Error("Failed to retrieve monitoring data");
+        }
+
+        const data = await response.json();
+
+        const container = document.getElementById("workstations");
+
+        container.innerHTML = "";
+
+        const online = data.filter(ws => ws.status === "Online").length;
+
+        document.getElementById("totalCount").textContent = data.length;
+        document.getElementById("onlineCount").textContent = online;
+        document.getElementById("offlineCount").textContent =
+            data.length - online;
+
+        if (data.length === 0) {
+
+            const empty = document.createElement("div");
+            empty.className = "empty-state";
+            empty.textContent = "No workstations connected.";
+
+            container.appendChild(empty);
+
+        } else {
+
+            data.forEach(ws => container.appendChild(createWorkstation(ws)));
+
+        }
+
+        renderComparison(data);
+
+        lastWorkstationUpdate = new Date();
+        document.getElementById("updated").textContent =
+            lastWorkstationUpdate.toLocaleTimeString();
+
+        return true;
+
+    } catch (error) {
+
+        console.error(error);
+        return false;
+
+    }
+}
+
+async function loadRecentAlerts() {
+
+    const container = document.getElementById("recentAlerts");
+
+    try {
+
+        const response = await fetch("/api/alerts", {
+            cache: "no-store"
+        });
+
+        if (response.redirected) {
+            window.location.href = response.url;
+            return false;
+        }
+
+        if (!response.ok) {
+            throw new Error("Failed to retrieve alerts");
+        }
+
+        const alerts = await response.json();
+
+        const recent = alerts
+            .slice()
+            .sort((a, b) => {
+
+                const aActive = a.status === "Active" ? 1 : 0;
+                const bActive = b.status === "Active" ? 1 : 0;
+
+                if (aActive !== bActive) {
+                    return bActive - aActive;
+                }
+
+                return (b.id || 0) - (a.id || 0);
+            })
+            .slice(0, 5);
+
+        container.innerHTML = "";
+        container.dataset.loaded = "true";
+
+        if (recent.length === 0) {
+
+            const note = document.createElement("div");
+            note.className = "empty-note";
+            note.textContent = "No active alerts right now.";
+
+            container.appendChild(note);
+
+            return true;
+        }
+
+        recent.forEach(alert => container.appendChild(createAlertRow(alert)));
+
+        return true;
+
+    } catch (error) {
+
+        console.error(error);
+
+        if (container.dataset.loaded !== "true") {
+
+            container.innerHTML = "";
+
+            const note = document.createElement("div");
+            note.className = "empty-note";
+            note.textContent = "Unable to load recent alerts.";
+
+            container.appendChild(note);
+        }
+
+        return false;
+
+    }
+}
+
+function setRefreshNotice(message) {
+
+    const banner = document.getElementById("refreshBanner");
+    const text = document.getElementById("refreshBannerText");
+
+    if (!banner || !text) {
+        return;
+    }
+
+    if (message) {
+        text.textContent = message;
+        banner.hidden = false;
+    } else {
+        text.textContent = "";
+        banner.hidden = true;
+    }
+}
+
+async function refreshDashboard() {
+
+    if (refreshInProgress) {
+        return;
+    }
+
+    refreshInProgress = true;
+
+    const refreshingTimer = setTimeout(
+        () => setLive("is-refreshing", "Refreshing..."),
+        350
+    );
+
+    try {
+
+        const results = await Promise.all([
+            loadWorkstations(),
+            loadRecentAlerts()
+        ]);
+
+        const workstationsOk = results[0];
+        const alertsOk = results[1];
+
+        const updatedAt = lastWorkstationUpdate
+            ? lastWorkstationUpdate.toLocaleTimeString()
+            : null;
+
+        if (workstationsOk && alertsOk) {
+
+            setLive("is-live", "Live");
+            setRefreshNotice("");
+
+        } else {
+
+            setLive("is-down", "Refresh failed");
+
+            if (!workstationsOk && !alertsOk) {
+
+                setRefreshNotice(
+                    updatedAt
+                        ? "Couldn't refresh monitoring data. Showing the last successful readings from " +
+                          updatedAt + " - they may be outdated."
+                        : "Couldn't reach the monitoring API. Retrying automatically."
+                );
+
+            } else if (!workstationsOk) {
+
+                setRefreshNotice(
+                    updatedAt
+                        ? "Couldn't refresh workstation readings. Showing data from " +
+                          updatedAt + " - it may be outdated."
+                        : "Couldn't refresh workstation readings. Retrying automatically."
+                );
+
+            } else {
+
+                setRefreshNotice(
+                    "Alerts couldn't be refreshed. Workstation readings are current."
+                );
+            }
+        }
+
+    } finally {
+
+        clearTimeout(refreshingTimer);
+        refreshInProgress = false;
+    }
+}
+
+setLive("is-waiting", "Connecting...");
+
+refreshDashboard();
+
+setInterval(refreshDashboard, 5000);
+
+</script>
+{% endblock %}

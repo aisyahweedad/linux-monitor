@@ -1,0 +1,356 @@
+{% extends "base.html" %}
+
+{% block title %}System Alerts | Linux Workstation Monitor{% endblock %}
+
+{% block page_title %}System Alerts{% endblock %}
+
+{% block page_description %}Review active and resolved resource alerts across your workstations.{% endblock %}
+
+{% block content %}
+
+    <div class="summary">
+
+        <div class="summary-card">
+
+            <h3>Active Alerts</h3>
+
+            <div id="activeCount"
+                 class="summary-value blue">
+                0
+            </div>
+
+        </div>
+
+        <div class="summary-card">
+
+            <h3>Critical Alerts</h3>
+
+            <div id="criticalCount"
+                 class="summary-value red">
+                0
+            </div>
+
+        </div>
+
+        <div class="summary-card">
+
+            <h3>Warning Alerts</h3>
+
+            <div id="warningCount"
+                 class="summary-value orange">
+                0
+            </div>
+
+        </div>
+
+        <div class="summary-card">
+
+            <h3>Resolved Alerts</h3>
+
+            <div id="resolvedCount"
+                 class="summary-value green">
+                0
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <div class="panel">
+
+        <h2>Alert Records</h2>
+
+        <div class="filter-bar">
+
+            <div class="filter-field">
+
+                <label for="statusFilter">Status</label>
+
+                <select id="statusFilter">
+
+                    <option value="all">All statuses</option>
+
+                    <option value="active">Active</option>
+
+                    <option value="resolved">Resolved</option>
+
+                </select>
+
+            </div>
+
+            <div class="filter-field">
+
+                <label for="severityFilter">Severity</label>
+
+                <select id="severityFilter">
+
+                    <option value="all">All severities</option>
+
+                    <option value="critical">Critical</option>
+
+                    <option value="warning">Warning</option>
+
+                </select>
+
+            </div>
+
+        </div>
+
+        <p id="updated" class="message">
+            Loading alerts...
+        </p>
+
+        <div class="table-container">
+
+            <table>
+
+                <thead>
+
+                    <tr>
+                        <th>Workstation</th>
+                        <th>Alert Type</th>
+                        <th>Severity</th>
+                        <th>Message</th>
+                        <th>Status</th>
+                        <th>Created At</th>
+                        <th>Resolved At</th>
+                    </tr>
+
+                </thead>
+
+                <tbody id="alertTable"></tbody>
+
+            </table>
+
+        </div>
+
+    </div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+
+function formatTime(timestamp) {
+
+    if (!timestamp) {
+        return "-";
+    }
+
+    return new Date(
+        timestamp.replace(" ", "T") + "Z"
+    ).toLocaleString("en-MY", {
+        timeZone: "Asia/Kuala_Lumpur"
+    });
+
+}
+
+
+function createCell(row, value, badgeClass = null) {
+
+    const cell = document.createElement("td");
+
+    if (badgeClass) {
+
+        const badge = document.createElement("span");
+
+        badge.className = "badge " + badgeClass;
+
+        badge.textContent = value;
+
+        cell.appendChild(badge);
+
+    } else {
+
+        cell.textContent = value;
+
+    }
+
+    row.appendChild(cell);
+
+}
+
+
+let allAlerts = [];
+
+
+function renderAlerts() {
+
+    const table = document.getElementById("alertTable");
+
+    const statusFilter =
+        document.getElementById("statusFilter").value;
+
+    const severityFilter =
+        document.getElementById("severityFilter").value;
+
+    const filtered = allAlerts.filter(alert => {
+
+        const status = (alert.status || "").toLowerCase();
+        const severity = (alert.severity || "").toLowerCase();
+
+        return (statusFilter === "all" || status === statusFilter) &&
+               (severityFilter === "all" || severity === severityFilter);
+
+    });
+
+    table.innerHTML = "";
+
+    if (filtered.length === 0) {
+
+        const row = document.createElement("tr");
+
+        const cell = document.createElement("td");
+
+        cell.colSpan = 7;
+
+        cell.textContent = allAlerts.length === 0
+            ? "No alerts recorded."
+            : "No alerts match the selected filters.";
+
+        row.appendChild(cell);
+
+        table.appendChild(row);
+
+        return;
+
+    }
+
+    filtered.forEach(alert => {
+
+        const row = document.createElement("tr");
+
+        createCell(row, alert.workstation_name || "-");
+
+        createCell(row, alert.alert_type || "-");
+
+        createCell(
+            row,
+            alert.severity || "Unknown",
+            (alert.severity || "").toLowerCase()
+        );
+
+        createCell(row, alert.message || "-");
+
+        createCell(
+            row,
+            alert.status || "Unknown",
+            (alert.status || "").toLowerCase()
+        );
+
+        createCell(
+            row,
+            formatTime(alert.created_at)
+        );
+
+        createCell(
+            row,
+            formatTime(alert.resolved_at)
+        );
+
+        table.appendChild(row);
+
+    });
+
+}
+
+
+async function loadAlerts() {
+
+    try {
+
+        const response = await fetch("/api/alerts", {
+            cache: "no-store"
+        });
+
+        if (response.redirected) {
+
+            window.location.href = response.url;
+
+            return;
+
+        }
+
+        if (!response.ok) {
+
+            throw new Error("Failed to retrieve alerts");
+
+        }
+
+        allAlerts = await response.json();
+
+
+        // Calculate summary counts
+
+        const active = allAlerts.filter(
+            a => a.status === "Active"
+        );
+
+        const critical = active.filter(
+            a => a.severity === "Critical"
+        );
+
+        const warning = active.filter(
+            a => a.severity === "Warning"
+        );
+
+        const resolved = allAlerts.filter(
+            a => a.status === "Resolved"
+        );
+
+
+        document.getElementById("activeCount").textContent =
+            active.length;
+
+        document.getElementById("criticalCount").textContent =
+            critical.length;
+
+        document.getElementById("warningCount").textContent =
+            warning.length;
+
+        document.getElementById("resolvedCount").textContent =
+            resolved.length;
+
+
+        renderAlerts();
+
+
+        document.getElementById("updated").textContent =
+            "Last updated: " +
+            new Date().toLocaleTimeString("en-MY", {
+                timeZone: "Asia/Kuala_Lumpur"
+            });
+
+
+    } catch (error) {
+
+        console.error(error);
+
+        document.getElementById("updated").textContent =
+            "Failed to load alerts.";
+
+    }
+
+}
+
+
+document.getElementById("statusFilter")
+    .addEventListener("change", renderAlerts);
+
+document.getElementById("severityFilter")
+    .addEventListener("change", renderAlerts);
+
+
+// Load alerts immediately
+
+loadAlerts();
+
+
+// Refresh every 10 seconds
+
+setInterval(loadAlerts, 10000);
+
+</script>
+{% endblock %}
+

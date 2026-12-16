@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block title %}Login Activity | Linux Workstation Monitor{% endblock %}
+
+{% block page_title %}Login Activity{% endblock %}
+
+{% block page_description %}Showing {{ logs|length }} recent authentication records for the monitoring system.{% endblock %}
+
+{% block content %}
+
+    <div class="panel">
+
+        <h2>Login Activity Records</h2>
+
+        <div class="table-container">
+
+            <table>
+
+                <thead>
+
+                    <tr>
+                        <th>ID</th>
+                        <th>Username</th>
+                        <th>Activity</th>
+                        <th>Date and Time (Malaysia)</th>
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    {% for log in logs %}
+
+                    <tr>
+
+                        <td>{{ log.id }}</td>
+
+                        <td>{{ log.username }}</td>
+
+                        <td>
+
+                            {% if log.action == 'Login Successful' %}
+
+                                <span class="badge success">
+                                    Login Successful
+                                </span>
+
+                            {% elif log.action == 'Login Failed' %}
+
+                                <span class="badge failed">
+                                    Login Failed
+                                </span>
+
+                            {% else %}
+
+                                <span class="badge logout">
+                                    {{ log.action }}
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                        <td class="timestamp">
+                            {{ log.timestamp }}
+                        </td>
+
+                    </tr>
+
+                    {% else %}
+
+                    <tr>
+                        <td colspan="4">
+                            No login activity recorded.
+                        </td>
+                    </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    </div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+
+document.querySelectorAll(".timestamp").forEach(cell => {
+
+    const timestamp = cell.textContent.trim();
+
+    cell.textContent = new Date(
+        timestamp.replace(" ", "T") + "Z"
+    ).toLocaleString("en-MY", {
+        timeZone: "Asia/Kuala_Lumpur"
+    });
+
+});
+
+</script>
+{% endblock %}
+

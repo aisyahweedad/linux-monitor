@@ -1,0 +1,104 @@
+﻿{% extends "base.html" %}
+{% block title %}Workstation Inventory | Linux Workstation Monitor{% endblock %}
+{% block page_title %}Workstation Inventory{% endblock %}
+{% block page_description %}Hardware and software specifications for each monitored workstation.{% endblock %}
+
+{% block page_actions %}
+<div class="page-head-meta">
+    <span class="page-updated">Connection method: SSH</span>
+</div>
+{% endblock %}
+
+{% block content %}
+
+<div id="inventoryStatus" class="panel">
+    <p class="muted" id="inventoryMessage">Loading workstation inventory...</p>
+</div>
+
+<div id="inventoryList"></div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+function esc(value) {
+    return String(value ?? "N/A")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function specRow(label, value) {
+    return `<tr><th style="width:240px;color:var(--muted);font-weight:600;">${esc(label)}</th><td>${esc(value)}</td></tr>`;
+}
+
+async function loadInventory() {
+    const msg = document.getElementById("inventoryMessage");
+    const list = document.getElementById("inventoryList");
+    const statusPanel = document.getElementById("inventoryStatus");
+
+    try {
+        const response = await fetch("/api/inventory", { cache: "no-store" });
+        if (response.redirected) { window.location.href = response.url; return; }
+        if (!response.ok) throw new Error("Unable to load inventory");
+
+        const items = await response.json();
+        statusPanel.style.display = "none";
+        list.innerHTML = "";
+
+        if (!items.length) {
+            statusPanel.style.display = "block";
+            msg.textContent = "No workstations registered.";
+            return;
+        }
+
+        items.forEach(ws => {
+            const online = ws.status === "Online";
+            const badge = online
+                ? '<span class="badge ok">Online</span>'
+                : '<span class="badge crit">Offline</span>';
+            const note = (!online && ws.error)
+                ? `<p class="muted" style="margin-top:10px;">${esc(ws.error)}</p>` : "";
+
+            const panel = document.createElement("div");
+            panel.className = "panel";
+            panel.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+                    <div>
+                        <h2 style="margin-bottom:4px;">${esc(ws.name)}</h2>
+                        <p class="muted" style="margin:0;">Hardware &amp; software specifications</p>
+                    </div>
+                    ${badge}
+                </div>
+                <div class="table-container">
+                    <table>
+                        <tbody>
+                            ${specRow("Hostname", ws.hostname)}
+                            ${specRow("Operating system", ws.os)}
+                            ${specRow("Kernel version", ws.kernel)}
+                            ${specRow("Processor", ws.cpu)}
+                            ${specRow("CPU cores", ws.cpu_cores)}
+                            ${specRow("Total memory", ws.total_memory)}
+                            ${specRow("Storage capacity", ws.storage_capacity)}
+                            ${specRow("Graphics card", ws.graphics)}
+                            ${specRow("Architecture", ws.architecture)}
+                            ${specRow("Connection method", ws.connection_method)}
+                        </tbody>
+                    </table>
+                </div>
+                ${note}
+            `;
+            list.appendChild(panel);
+        });
+
+    } catch (error) {
+        statusPanel.style.display = "block";
+        msg.textContent = "Unable to load workstation inventory. " + error.message;
+    }
+}
+
+loadInventory();
+</script>
+{% endblock %}

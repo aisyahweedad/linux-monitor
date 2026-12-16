@@ -1,0 +1,86 @@
+﻿{% extends "base.html" %}
+{% block title %}Notification Settings | Linux Workstation Monitor{% endblock %}
+{% block page_title %}Notification Settings{% endblock %}
+{% block page_description %}Choose which alert notifications you want to receive by email.{% endblock %}
+
+{% block content %}
+
+<div class="panel">
+  <h2>Email Notifications</h2>
+  <p class="muted" style="margin-bottom:18px;">
+    Alerts are sent to your account email. {% if not current_user.email %}<strong>No email is set for your account — ask an admin to add one.</strong>{% else %}Current email: <strong>{{ current_user.email }}</strong>{% endif %}
+  </p>
+
+  <form method="POST" action="{{ url_for('notification_settings_page') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label style="display:flex;align-items:center;gap:10px;margin-bottom:18px;font-weight:600;">
+      <input type="checkbox" name="email_enabled" value="1" {% if settings.email_enabled %}checked{% endif %} style="width:18px;height:18px;">
+      Enable email notifications
+    </label>
+
+    <h3 style="margin:10px 0 12px;font-size:15px;">Notify me about</h3>
+
+    <label style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <input type="checkbox" name="cpu_enabled" value="1" {% if settings.cpu_enabled %}checked{% endif %} style="width:16px;height:16px;">
+      High CPU usage
+    </label>
+    <label style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <input type="checkbox" name="ram_enabled" value="1" {% if settings.ram_enabled %}checked{% endif %} style="width:16px;height:16px;">
+      High RAM usage
+    </label>
+    <label style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <input type="checkbox" name="disk_enabled" value="1" {% if settings.disk_enabled %}checked{% endif %} style="width:16px;height:16px;">
+      High Disk usage
+    </label>
+    <label style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <input type="checkbox" name="offline_enabled" value="1" {% if settings.offline_enabled %}checked{% endif %} style="width:16px;height:16px;">
+      Workstation offline
+    </label>
+    <label style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <input type="checkbox" name="recovered_enabled" value="1" {% if settings.recovered_enabled %}checked{% endif %} style="width:16px;height:16px;">
+      Workstation recovered
+    </label>
+
+    <button type="submit" class="generate-btn" style="margin-top:18px;">Save Settings</button>
+  </form>
+</div>
+
+{% if current_user.role == "Admin" %}
+<div class="panel">
+  <h2>Notification Delivery Log</h2>
+  <p class="muted" style="margin-bottom:12px;">Recent email notification attempts.</p>
+  <div class="table-container">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>User</th>
+          <th>Recipient</th>
+          <th>Event</th>
+          <th>Status</th>
+          <th>Detail</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in notification_logs %}
+        <tr>
+          <td class="timestamp">{{ log.created_at }}</td>
+          <td>{{ log.username or '-' }}</td>
+          <td>{{ log.recipient }}</td>
+          <td>{{ log.event_type }}</td>
+          <td>
+            <span class="badge {% if log.status == 'Sent' %}ok{% else %}crit{% endif %}">{{ log.status }}</span>
+          </td>
+          <td class="muted">{{ log.error_message or '' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">No notification deliveries yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

@@ -1,0 +1,625 @@
+{% extends "base.html" %}
+
+{% block title %}Performance Reports | Linux Workstation Monitor{% endblock %}
+
+{% block head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% endblock %}
+
+{% block page_title %}Performance Reports{% endblock %}
+
+{% block page_description %}Generate resource and alert reports for a selected workstation and date range.{% endblock %}
+
+{% block content %}
+
+    <div class="panel">
+
+        <h2>Report Filters</h2>
+
+        <form id="reportForm">
+
+            <div class="filters">
+
+                <div>
+
+                    <label for="workstation">Workstation</label>
+
+                    <select id="workstation">
+
+                        <option value="all">
+                            All Workstations
+                        </option>
+
+                        {% for ws in workstations %}
+
+                        <option value="{{ ws.name }}">
+                            {{ ws.name }}
+                        </option>
+
+                        {% endfor %}
+
+                    </select>
+
+                </div>
+
+                <div>
+
+                    <label for="startDate">Start Date</label>
+
+                    <input type="date"
+                           id="startDate"
+                           value="{{ start_date }}"
+                           required>
+
+                </div>
+
+                <div>
+
+                    <label for="endDate">End Date</label>
+
+                    <input type="date"
+                           id="endDate"
+                           value="{{ end_date }}"
+                           required>
+
+                </div>
+
+            </div>
+
+            <button type="submit" class="generate-btn">
+                Generate Report
+            </button>
+
+        </form>
+
+        <p id="reportStatus" class="muted">
+            Loading report...
+        </p>
+
+    </div>
+
+
+    <div id="reportResults" hidden>
+
+        <div class="summary">
+
+            <div class="summary-card">
+                <h3>Average RAM Usage</h3>
+                <div class="value" id="averageRam">N/A</div>
+            </div>
+
+            <div class="summary-card">
+                <h3>Maximum RAM Usage</h3>
+                <div class="value" id="maximumRam">N/A</div>
+            </div>
+
+            <div class="summary-card">
+                <h3>Total Monitoring Records</h3>
+                <div class="value" id="totalRecords">0</div>
+            </div>
+
+            <div class="summary-card">
+                <h3>Average Disk Usage</h3>
+                <div class="value" id="averageDisk">N/A</div>
+            </div>
+
+            <div class="summary-card">
+                <h3>Maximum Disk Usage</h3>
+                <div class="value" id="maximumDisk">N/A</div>
+            </div>
+
+            <div class="summary-card">
+                <h3>Total Alerts</h3>
+                <div class="value" id="totalAlerts">0</div>
+            </div>
+
+        </div>
+
+
+        <div class="panel">
+
+            <h2>RAM Usage History</h2>
+
+            <div class="chart-container">
+                <canvas id="ramChart"></canvas>
+            </div>
+
+        </div>
+
+
+        <div class="panel">
+
+            <h2>Disk Usage History</h2>
+
+            <div class="chart-container">
+                <canvas id="diskChart"></canvas>
+            </div>
+
+        </div>
+
+
+        <div class="panel">
+
+            <h2>Alert Summary</h2>
+
+            <table>
+
+                <thead>
+                    <tr>
+                        <th>Alert Category</th>
+                        <th>Total</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                    <tr>
+                        <td>Critical Alerts</td>
+                        <td id="criticalAlerts">0</td>
+                    </tr>
+
+                    <tr>
+                        <td>Warning Alerts</td>
+                        <td id="warningAlerts">0</td>
+                    </tr>
+
+                    <tr>
+                        <td>Active Alerts</td>
+                        <td id="activeAlerts">0</td>
+                    </tr>
+
+                    <tr>
+                        <td>Resolved Alerts</td>
+                        <td id="resolvedAlerts">0</td>
+                    </tr>
+
+                </tbody>
+
+            </table>
+
+            <p class="muted">
+                Alerts created within the selected date range.
+                Status and severity reflect current recorded values.
+            </p>
+
+        </div>
+
+
+        <div class="panel">
+
+            <h2>Download Report</h2>
+
+            <p>
+                Export the selected monitoring report
+                for documentation and further analysis.
+            </p>
+
+            <div class="export-buttons">
+
+                <a id="csvDownload" class="csv-btn">
+                    Export CSV
+                </a>
+
+                <a id="pdfDownload" class="pdf-btn">
+                    Download PDF
+                </a>
+
+            </div>
+
+        </div>
+
+
+        <div class="panel">
+
+            <h2>Monitoring Records</h2>
+
+            <p id="recordInfo" class="muted"></p>
+
+            <div class="table-container">
+
+                <table>
+
+                    <thead>
+
+                        <tr>
+                            <th>Workstation</th>
+                            <th>RAM Usage</th>
+                            <th>Disk Usage</th>
+                            <th>Uptime</th>
+                            <th>Timestamp (MYT)</th>
+                        </tr>
+
+                    </thead>
+
+                    <tbody id="recordsTable"></tbody>
+
+                </table>
+
+            </div>
+
+        </div>
+
+    </div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+
+let ramChart = null;
+let diskChart = null;
+
+
+function percentage(value) {
+
+    return value == null ? "N/A" : value + "%";
+
+}
+
+
+function setText(id, value) {
+
+    document.getElementById(id).textContent = value;
+
+}
+
+
+function getFilters() {
+
+    return new URLSearchParams({
+
+        workstation:
+            document.getElementById("workstation").value,
+
+        start_date:
+            document.getElementById("startDate").value,
+
+        end_date:
+            document.getElementById("endDate").value
+
+    });
+
+}
+
+
+function createChart(canvasId, records, metric, label) {
+
+    const names = [
+        ...new Set(records.map(r => r.workstation))
+    ];
+
+    const timestamps = [
+        ...new Set(records.map(r => r.timestamp))
+    ];
+
+    const colors = [
+        "#2563eb",
+        "#16a34a",
+        "#dc2626",
+        "#d97706"
+    ];
+
+    const datasets = names.map((name, index) => {
+
+        const readings = new Map(
+            records
+                .filter(r => r.workstation === name)
+                .map(r => [r.timestamp, r[metric]])
+        );
+
+        return {
+
+            label: name + " - " + label,
+
+            data: timestamps.map(
+                timestamp => readings.get(timestamp) ?? null
+            ),
+
+            borderColor: colors[index % colors.length],
+
+            backgroundColor: colors[index % colors.length],
+
+            borderWidth: 2,
+
+            pointRadius: 0,
+
+            tension: 0.1,
+
+            spanGaps: true
+
+        };
+
+    });
+
+    return new Chart(
+
+        document.getElementById(canvasId),
+
+        {
+
+            type: "line",
+
+            data: {
+                labels: timestamps,
+                datasets: datasets
+            },
+
+            options: {
+
+                responsive: true,
+
+                maintainAspectRatio: false,
+
+                interaction: {
+                    mode: "index",
+                    intersect: false
+                },
+
+                scales: {
+
+                    y: {
+
+                        min: 0,
+                        max: 100,
+
+                        ticks: {
+                            callback: value => value + "%"
+                        }
+
+                    },
+
+                    x: {
+
+                        ticks: {
+                            maxTicksLimit: 10
+                        }
+
+                    }
+
+                }
+
+            }
+
+        }
+
+    );
+
+}
+
+
+function displayRecords(records) {
+
+    const table = document.getElementById("recordsTable");
+
+    table.innerHTML = "";
+
+    const recent = records.slice(-100).reverse();
+
+    setText(
+        "recordInfo",
+        `Showing ${recent.length} of ${records.length} records.`
+    );
+
+    if (recent.length === 0) {
+
+        const row = table.insertRow();
+
+        const cell = row.insertCell();
+
+        cell.colSpan = 5;
+
+        cell.textContent =
+            "No monitoring records found for this period.";
+
+        return;
+
+    }
+
+    recent.forEach(record => {
+
+        const row = table.insertRow();
+
+        const values = [
+
+            record.workstation,
+
+            percentage(record.ram_usage),
+
+            percentage(record.disk_usage),
+
+            record.uptime || "N/A",
+
+            record.timestamp
+
+        ];
+
+        values.forEach(value => {
+
+            row.insertCell().textContent = value;
+
+        });
+
+    });
+
+}
+
+
+async function generateReport(event) {
+
+    if (event) {
+        event.preventDefault();
+    }
+
+    const status = document.getElementById("reportStatus");
+
+    const results = document.getElementById("reportResults");
+
+    const button = document.querySelector(".generate-btn");
+
+    const filters = getFilters();
+
+    results.hidden = true;
+
+    button.disabled = true;
+
+    status.className = "muted";
+
+    status.textContent = "Generating report...";
+
+    try {
+
+        const response = await fetch(
+            "/api/reports?" + filters.toString(),
+            { cache: "no-store" }
+        );
+
+        if (response.redirected) {
+
+            window.location.href = response.url;
+
+            return;
+
+        }
+
+        const report = await response.json();
+
+        if (!response.ok) {
+
+            throw new Error(
+                report.error || "Unable to generate report."
+            );
+
+        }
+
+        const summary = report.summary;
+
+        const alerts = report.alerts;
+
+
+        setText("averageRam",
+            percentage(summary.average_ram));
+
+        setText("maximumRam",
+            percentage(summary.maximum_ram));
+
+        setText("averageDisk",
+            percentage(summary.average_disk));
+
+        setText("maximumDisk",
+            percentage(summary.maximum_disk));
+
+        setText("totalRecords",
+            summary.total_records);
+
+        setText("totalAlerts",
+            alerts.total_alerts);
+
+        setText("criticalAlerts",
+            alerts.critical_alerts);
+
+        setText("warningAlerts",
+            alerts.warning_alerts);
+
+        setText("activeAlerts",
+            alerts.active_alerts);
+
+        setText("resolvedAlerts",
+            alerts.resolved_alerts);
+
+
+        displayRecords(report.records);
+
+
+        document.getElementById("csvDownload").href =
+            "/reports/export/csv?" + filters.toString();
+
+        document.getElementById("pdfDownload").href =
+            "/reports/export/pdf?" + filters.toString();
+
+
+        results.hidden = false;
+
+
+        if (ramChart) {
+            ramChart.destroy();
+        }
+
+        if (diskChart) {
+            diskChart.destroy();
+        }
+
+
+        // Limit graphs to the latest 1000 readings.
+
+        const chartRecords = report.records.slice(-1000);
+
+
+        if (typeof Chart !== "undefined") {
+
+            ramChart = createChart(
+                "ramChart",
+                chartRecords,
+                "ram_usage",
+                "RAM Usage (%)"
+            );
+
+            diskChart = createChart(
+                "diskChart",
+                chartRecords,
+                "disk_usage",
+                "Disk Usage (%)"
+            );
+
+        }
+
+
+        status.textContent =
+            "Report generated successfully at " +
+            report.generated_at +
+            " (Malaysia Time).";
+
+        if (report.records.length > 1000) {
+
+            status.textContent +=
+                " Graphs show the latest 1000 readings.";
+
+        }
+
+        if (typeof Chart === "undefined") {
+
+            status.textContent +=
+                " Charts unavailable. Check internet connection.";
+
+        }
+
+    } catch (error) {
+
+        status.className = "error";
+
+        status.textContent = error.message;
+
+    } finally {
+
+        button.disabled = false;
+
+    }
+
+}
+
+
+document.getElementById("reportForm").addEventListener(
+    "submit",
+    generateReport
+);
+
+
+document.addEventListener("themechange", function () {
+    generateReport();
+});
+
+
+generateReport();
+
+</script>
+{% endblock %}
+
