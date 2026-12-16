@@ -1,4 +1,4 @@
-{% set change_pw_url = url_for('change_password_page') %}
+﻿{% set change_pw_url = url_for('change_password_page') %}
 <aside class="sidebar">
 
     <div class="sidebar-brand">
@@ -79,10 +79,21 @@
 
         </div>
 
-        {% if current_user.role == "Admin" %}
-
         <div class="side-group">
             <span class="side-group-label">Administration</span>
+
+        <a href="/workstations" class="side-link {% if request.path == '/workstations' %}active{% endif %}">
+            <span class="side-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                    <path d="M8 21h8"></path>
+                    <path d="M12 17v4"></path>
+                </svg>
+            </span>
+            <span>Workstations</span>
+        </a>
+
+        {% if current_user.role == "Admin" %}
 
         <a href="/users" class="side-link {% if request.path == '/users' %}active{% endif %}">
             <span class="side-icon" aria-hidden="true">
@@ -105,9 +116,9 @@
             <span>Login Activity</span>
         </a>
 
-        </div>
-
         {% endif %}
+
+        </div>
 
         <div class="side-group">
             <span class="side-group-label">Account</span>
@@ -397,3 +408,5 @@ async function updateAlertCount() {
 updateAlertCount();
 setInterval(updateAlertCount, 10000);
 </script>
+
+

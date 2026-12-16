@@ -1,0 +1,194 @@
+﻿{% extends "base.html" %}
+{% block title %}Workstation Management | Linux Workstation Monitor{% endblock %}
+{% block page_title %}Workstation Management{% endblock %}
+{% block page_description %}Manage registered Linux workstations and monitoring configurations.{% endblock %}
+
+{% block page_actions %}
+<div class="page-head-meta">
+    <span class="page-updated">{{ 'Admin' if current_user.role == 'Admin' else 'View only' }}</span>
+</div>
+{% endblock %}
+
+{% block content %}
+
+<section class="dash-section">
+    <div class="section-head">
+        <h3>Overview</h3>
+    </div>
+    <div class="overview">
+        <div class="stat-card">
+            <span class="stat-label">Registered</span>
+            <div class="stat-value">{{ total }}</div>
+        </div>
+        <div class="stat-card green">
+            <span class="stat-label">Online</span>
+            <div class="stat-value">{{ online }}</div>
+        </div>
+        <div class="stat-card red">
+            <span class="stat-label">Offline</span>
+            <div class="stat-value">{{ offline }}</div>
+        </div>
+    </div>
+</section>
+
+{% if current_user.role == 'Admin' %}
+<div class="panel">
+    <h2>Add Workstation</h2>
+    <p class="muted" style="margin-bottom:16px;">Register a new Linux workstation. The workstation must be reachable via SSH and have key-based authentication configured on this server.</p>
+    <form action="{{ url_for('add_workstation_route') }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="form-grid">
+            <div>
+                <label>Workstation name</label>
+                <input type="text" name="name" maxlength="64" placeholder="e.g. Workstation 3" required>
+            </div>
+            <div>
+                <label>SSH alias / host</label>
+                <input type="text" name="ssh_alias" maxlength="128" placeholder="e.g. lab-pc-3 (from ~/.ssh/config or user@host)" required>
+            </div>
+            <div>
+                <label>Description (optional)</label>
+                <input type="text" name="description" maxlength="200" placeholder="e.g. Lab PC near window">
+            </div>
+        </div>
+        <button type="submit" class="create-btn" style="margin-top:16px;">+ Add Workstation</button>
+    </form>
+</div>
+{% endif %}
+
+<div class="panel">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+            <h2 style="margin-bottom:4px;">Registered Workstations</h2>
+            <p class="muted" style="margin:0;">{{ workstations|length }} workstation{% if workstations|length != 1 %}s{% endif %}{% if q %} matching "{{ q }}"{% endif %}</p>
+        </div>
+        <form method="GET" action="{{ url_for('workstations_page') }}" style="display:flex;gap:8px;align-items:flex-end;">
+            <div>
+                <label for="q">Search</label>
+                <input type="text" id="q" name="q" value="{{ q }}" placeholder="Name, alias, hostname..." style="min-width:240px;">
+            </div>
+            <button type="submit" class="generate-btn" style="margin-top:0;">Search</button>
+            {% if q %}<a class="back-btn" href="{{ url_for('workstations_page') }}" style="margin-top:0;">Clear</a>{% endif %}
+        </form>
+    </div>
+
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr>
+                    <th>Name / SSH alias</th>
+                    <th>Status</th>
+                    <th>Monitoring</th>
+                    <th>Description</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ws in workstations %}
+                <tr>
+                    <td>
+                        <strong>{{ ws.name }}</strong>
+                        <div class="muted" style="font-size:12px;margin-top:4px;">{{ ws.ssh_alias }}{% if ws.hostname %} · {{ ws.hostname }}{% endif %}</div>
+                    </td>
+                    <td>
+                        {% if ws.status == 'Online' %}
+                            <span class="badge ok">Online</span>
+                        {% elif ws.status == 'Offline' %}
+                            <span class="badge crit">Offline</span>
+                        {% else %}
+                            <span class="badge" style="background:var(--surface-3);color:var(--muted);">{{ ws.status or 'Unknown' }}</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if ws.monitoring_enabled %}
+                            <span class="badge ok">Enabled</span>
+                        {% else %}
+                            <span class="badge warn">Disabled</span>
+                        {% endif %}
+                    </td>
+                    <td class="muted">{{ ws.description or '-' }}</td>
+                    <td>
+                        {% if current_user.role == 'Admin' %}
+                        <div class="actions" style="gap:6px;">
+                            <button type="button" class="update-btn" data-test-id="{{ ws.id }}" onclick="testConnection(this)">Test</button>
+
+                            <form method="POST" action="{{ url_for('toggle_workstation_monitoring_route', ws_id=ws.id) }}" style="margin:0;">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <input type="hidden" name="enabled" value="{{ 0 if ws.monitoring_enabled else 1 }}">
+                                <button type="submit" class="generate-btn" style="margin-top:0;padding:9px 14px;">{{ 'Disable' if ws.monitoring_enabled else 'Enable' }}</button>
+                            </form>
+
+                            <details class="ws-edit-details">
+                                <summary class="update-btn" style="list-style:none;cursor:pointer;">Edit</summary>
+                                <div class="ws-edit-pop">
+                                    <form method="POST" action="{{ url_for('edit_workstation_route', ws_id=ws.id) }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                        <label>Name</label>
+                                        <input type="text" name="name" value="{{ ws.name }}" maxlength="64" required>
+                                        <label style="margin-top:8px;">SSH alias</label>
+                                        <input type="text" name="ssh_alias" value="{{ ws.ssh_alias }}" maxlength="128" required>
+                                        <label style="margin-top:8px;">Description</label>
+                                        <input type="text" name="description" value="{{ ws.description or '' }}" maxlength="200">
+                                        <div style="display:flex;gap:8px;margin-top:10px;">
+                                            <button type="submit" class="create-btn" style="margin-top:0;">Save</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </details>
+
+                            <form method="POST" action="{{ url_for('delete_workstation_route', ws_id=ws.id) }}" style="margin:0;" onsubmit="return confirm('Remove this workstation from active monitoring? Historical records will be kept.');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <button type="submit" class="delete-btn">Remove</button>
+                            </form>
+                        </div>
+                        <div class="muted test-result" id="test-result-{{ ws.id }}" style="font-size:12px;margin-top:6px;min-height:1.2em;"></div>
+                        {% else %}
+                        <span class="muted">View only</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="5" class="muted">No workstations found. Add one above.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function testConnection(btn) {
+    const id = btn.getAttribute('data-test-id');
+    const out = document.getElementById('test-result-' + id);
+    const csrf = document.querySelector('input[name="csrf_token"]').value;
+    btn.disabled = true;
+    out.textContent = 'Testing SSH connection...';
+    out.style.color = '';
+    try {
+        const res = await fetch('/workstations/' + id + '/test', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-CSRFToken': csrf
+            },
+            body: 'csrf_token=' + encodeURIComponent(csrf)
+        });
+        const data = await res.json();
+        out.textContent = data.message || (data.ok ? 'Connection successful.' : 'Connection failed.');
+        out.style.color = data.ok ? 'var(--green)' : 'var(--red)';
+    } catch (e) {
+        out.textContent = 'Test failed: ' + e.message;
+        out.style.color = 'var(--red)';
+    } finally {
+        btn.disabled = false;
+    }
+}
+</script>
+{% endblock %}
+
+
+

@@ -1,4 +1,4 @@
-import sqlite3
+﻿import sqlite3
 from pathlib import Path
 
 
@@ -43,10 +43,34 @@ def init_database():
                 name TEXT NOT NULL UNIQUE,
                 hostname TEXT,
                 ssh_alias TEXT NOT NULL,
+                description TEXT DEFAULT '',
                 status TEXT DEFAULT 'Unknown',
+                monitoring_enabled INTEGER NOT NULL DEFAULT 1,
+                is_archived INTEGER NOT NULL DEFAULT 0,
                 date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
+        # Migrate existing workstations table
+        columns = [
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(workstations)").fetchall()
+        ]
+
+        if "description" not in columns:
+            conn.execute(
+                "ALTER TABLE workstations ADD COLUMN description TEXT DEFAULT ''"
+            )
+
+        if "monitoring_enabled" not in columns:
+            conn.execute(
+                "ALTER TABLE workstations ADD COLUMN monitoring_enabled INTEGER NOT NULL DEFAULT 1"
+            )
+
+        if "is_archived" not in columns:
+            conn.execute(
+                "ALTER TABLE workstations ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0"
+            )
 
         # Monitoring logs table
         conn.execute("""
@@ -74,7 +98,43 @@ def init_database():
 
 
 # ==========================================
-# REGISTER WORKSTATION
+# WORKSTATION VALIDATION
+# ==========================================
+
+def _clean_name(name):
+    return " ".join((name or "").strip().split())
+
+
+def _clean_alias(alias):
+    return (alias or "").strip()
+
+
+def validate_workstation_input(name, ssh_alias, description=""):
+    name = _clean_name(name)
+    ssh_alias = _clean_alias(ssh_alias)
+    description = (description or "").strip()
+
+    if not name or len(name) > 64:
+        return False, "Workstation name is required (max 64 characters).", name, ssh_alias, description
+
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", name):
+        return False, "Name may contain letters, numbers, spaces, dot, dash, underscore.", name, ssh_alias, description
+
+    if not ssh_alias or len(ssh_alias) > 128:
+        return False, "SSH alias is required (max 128 characters).", name, ssh_alias, description
+
+    if not re.fullmatch(r"[A-Za-z0-9._@-]+", ssh_alias):
+        return False, "SSH alias contains invalid characters.", name, ssh_alias, description
+
+    if len(description) > 200:
+        return False, "Description is too long (max 200 characters).", name, ssh_alias, description
+
+    return True, "", name, ssh_alias, description
+
+
+# ==========================================
+# REGISTER / UPSERT WORKSTATION (internal)
 # ==========================================
 
 def register_workstation(name, hostname, ssh_alias):
@@ -94,6 +154,212 @@ def register_workstation(name, hostname, ssh_alias):
 
 
 # ==========================================
+# WORKSTATION MANAGEMENT
+# ==========================================
+
+def add_workstation(name, ssh_alias, description=""):
+
+    ok, msg, name, ssh_alias, description = validate_workstation_input(
+        name, ssh_alias, description
+    )
+    if not ok:
+        return False, msg, None
+
+    with get_connection() as conn:
+
+        existing = conn.execute("""
+            SELECT id, is_archived
+            FROM workstations
+            WHERE lower(name) = lower(?)
+        """, (name,)).fetchone()
+
+        if existing:
+            if existing["is_archived"]:
+                conn.execute("""
+                    UPDATE workstations
+                    SET name = ?, ssh_alias = ?, description = ?,
+                        monitoring_enabled = 1, is_archived = 0,
+                        status = 'Unknown', hostname = NULL
+                    WHERE id = ?
+                """, (name, ssh_alias, description, existing["id"]))
+                return True, "Workstation added successfully.", existing["id"]
+            return False, "A workstation with this name already exists.", None
+
+        alias = conn.execute("""
+            SELECT id FROM workstations
+            WHERE ssh_alias = ? AND is_archived = 0
+        """, (ssh_alias,)).fetchone()
+
+        if alias:
+            return False, "This SSH alias is already used by an active workstation.", None
+
+        cur = conn.execute("""
+            INSERT INTO workstations
+                (name, hostname, ssh_alias, description, status, monitoring_enabled, is_archived)
+            VALUES (?, NULL, ?, ?, 'Unknown', 1, 0)
+        """, (name, ssh_alias, description))
+
+        return True, "Workstation added successfully.", cur.lastrowid
+
+
+def update_workstation(workstation_id, name, ssh_alias, description=""):
+
+    ok, msg, name, ssh_alias, description = validate_workstation_input(
+        name, ssh_alias, description
+    )
+    if not ok:
+        return False, msg
+
+    with get_connection() as conn:
+
+        row = conn.execute("""
+            SELECT * FROM workstations WHERE id = ? AND is_archived = 0
+        """, (workstation_id,)).fetchone()
+
+        if row is None:
+            return False, "Workstation not found."
+
+        dup = conn.execute("""
+            SELECT id FROM workstations
+            WHERE lower(name) = lower(?) AND id != ? AND is_archived = 0
+        """, (name, workstation_id)).fetchone()
+
+        if dup:
+            return False, "Another workstation already uses this name."
+
+        alias = conn.execute("""
+            SELECT id FROM workstations
+            WHERE ssh_alias = ? AND id != ? AND is_archived = 0
+        """, (ssh_alias, workstation_id)).fetchone()
+
+        if alias:
+            return False, "Another workstation already uses this SSH alias."
+
+        old_name = row["name"]
+
+        conn.execute("""
+            UPDATE workstations
+            SET name = ?, ssh_alias = ?, description = ?
+            WHERE id = ?
+        """, (name, ssh_alias, description, workstation_id))
+
+        if old_name != name:
+            conn.execute("""
+                UPDATE alerts SET workstation_name = ? WHERE workstation_name = ?
+            """, (name, old_name))
+
+    return True, "Workstation updated successfully."
+
+
+def archive_workstation(workstation_id):
+
+    with get_connection() as conn:
+
+        row = conn.execute("""
+            SELECT id, name FROM workstations WHERE id = ? AND is_archived = 0
+        """, (workstation_id,)).fetchone()
+
+        if row is None:
+            return False, "Workstation not found."
+
+        conn.execute("""
+            UPDATE workstations
+            SET is_archived = 1, monitoring_enabled = 0, status = 'Archived'
+            WHERE id = ?
+        """, (workstation_id,))
+
+    return True, "Workstation removed from active monitoring."
+
+
+def set_workstation_monitoring(workstation_id, enabled):
+
+    value = 1 if enabled else 0
+
+    with get_connection() as conn:
+
+        row = conn.execute("""
+            SELECT id FROM workstations WHERE id = ? AND is_archived = 0
+        """, (workstation_id,)).fetchone()
+
+        if row is None:
+            return False, "Workstation not found."
+
+        if value:
+            conn.execute("""
+                UPDATE workstations
+                SET monitoring_enabled = 1, status = CASE WHEN status = 'Disabled' THEN 'Unknown' ELSE status END
+                WHERE id = ?
+            """, (workstation_id,))
+        else:
+            conn.execute("""
+                UPDATE workstations
+                SET monitoring_enabled = 0, status = 'Disabled'
+                WHERE id = ?
+            """, (workstation_id,))
+
+    return True, "Monitoring updated."
+
+
+def get_workstation_by_id(workstation_id):
+
+    with get_connection() as conn:
+        row = conn.execute("""
+            SELECT * FROM workstations WHERE id = ? AND is_archived = 0
+        """, (workstation_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_managed_workstations(search=""):
+
+    with get_connection() as conn:
+
+        if search:
+            q = f"%{search.strip().lower()}%"
+            rows = conn.execute("""
+                SELECT * FROM workstations
+                WHERE is_archived = 0
+                  AND (lower(name) LIKE ? OR lower(ssh_alias) LIKE ?
+                       OR lower(COALESCE(hostname,'')) LIKE ?
+                       OR lower(COALESCE(description,'')) LIKE ?)
+                ORDER BY id
+            """, (q, q, q, q)).fetchall()
+        else:
+            rows = conn.execute("""
+                SELECT * FROM workstations
+                WHERE is_archived = 0
+                ORDER BY id
+            """).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+def get_active_workstations():
+
+    with get_connection() as conn:
+
+        rows = conn.execute("""
+            SELECT * FROM workstations
+            WHERE is_archived = 0
+            ORDER BY id
+        """).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+def get_enabled_workstations():
+
+    with get_connection() as conn:
+
+        rows = conn.execute("""
+            SELECT * FROM workstations
+            WHERE is_archived = 0 AND monitoring_enabled = 1
+            ORDER BY id
+        """).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+# ==========================================
 # UPDATE WORKSTATION STATUS
 # ==========================================
 
@@ -105,14 +371,14 @@ def update_workstation_status(name, status, hostname=None):
             conn.execute("""
                 UPDATE workstations
                 SET status = ?
-                WHERE name = ?
+                WHERE name = ? AND is_archived = 0
             """, (status, name))
 
         else:
             conn.execute("""
                 UPDATE workstations
                 SET status = ?, hostname = ?
-                WHERE name = ?
+                WHERE name = ? AND is_archived = 0
             """, (status, hostname, name))
 
 
@@ -133,7 +399,7 @@ def save_monitoring_log(
         workstation = conn.execute("""
             SELECT id
             FROM workstations
-            WHERE name = ?
+            WHERE name = ? AND is_archived = 0
         """, (workstation_name,)).fetchone()
 
         if workstation is None:
@@ -169,6 +435,7 @@ def get_workstations():
         rows = conn.execute("""
             SELECT *
             FROM workstations
+            WHERE is_archived = 0
             ORDER BY id
         """).fetchall()
 
@@ -192,6 +459,8 @@ def get_last_collection_times():
 
             JOIN workstations
             ON monitoring_logs.workstation_id = workstations.id
+
+            WHERE workstations.is_archived = 0
 
             GROUP BY workstations.name
         """).fetchall()

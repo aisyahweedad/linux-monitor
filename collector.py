@@ -1,17 +1,13 @@
-import time
+﻿import time
 from datetime import datetime
 
 from database import (
     init_database,
-    register_workstation,
     update_workstation_status,
     save_monitoring_log
 )
 
-from ssh_monitor import (
-    WORKSTATIONS,
-    get_all_workstations
-)
+from ssh_monitor import get_all_workstations
 
 from alerts import (
     init_alerts,
@@ -37,6 +33,10 @@ def collect_monitoring_data():
 
     workstations = get_all_workstations()
 
+    if not workstations:
+        print("No enabled workstations to monitor.")
+        return
+
     for ws in workstations:
 
         try:
@@ -44,13 +44,6 @@ def collect_monitoring_data():
             name = ws["name"]
             status = ws["status"]
             hostname = ws.get("hostname")
-
-            # Register workstation
-            register_workstation(
-                name=name,
-                hostname=hostname,
-                ssh_alias=WORKSTATIONS[name]
-            )
 
             # Update workstation status
             update_workstation_status(

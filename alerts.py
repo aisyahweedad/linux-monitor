@@ -1,4 +1,4 @@
-from database import get_connection
+﻿from database import get_connection
 from notifications import notify_alert_event, event_for_alert
 
 
@@ -129,6 +129,19 @@ def resolve_alert(name, alert_type):
         if event:
             label = "Workstation is back online." if alert_type == "Connection" else f"{alert_type} returned to normal."
             notify_alert_event(event, name, label)
+
+
+def resolve_all_alerts_for_workstation(name):
+
+    with get_connection() as conn:
+
+        conn.execute("""
+            UPDATE alerts
+            SET status = 'Resolved',
+                resolved_at = CURRENT_TIMESTAMP
+            WHERE workstation_name = ?
+            AND status = 'Active'
+        """, (name,))
 
 
 # ==========================================

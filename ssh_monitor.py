@@ -8,6 +8,23 @@ WORKSTATIONS = {
     "Workstation 2": "mypc"
 }
 
+
+def _ssh_run(ssh_alias, command, timeout=15):
+    return subprocess.run(
+        [
+            "ssh",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=5",
+            ssh_alias,
+            command
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        **_NO_WINDOW
+    )
+
+
 def get_workstation_info(name, ssh_alias):
 
     command = """
@@ -21,19 +38,7 @@ head -n1 /proc/stat
 """
 
     try:
-        result = subprocess.run(
-            [
-                "ssh",
-                "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=5",
-                ssh_alias,
-                command
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            **_NO_WINDOW
-        )
+        result = _ssh_run(ssh_alias, command)
 
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip())
@@ -123,10 +128,26 @@ head -n1 /proc/stat
         }
 
 
+def test_ssh_connection(ssh_alias):
+    try:
+        result = _ssh_run(ssh_alias, "hostname", timeout=10)
+        if result.returncode == 0:
+            hostname = result.stdout.strip().splitlines()[0].strip() if result.stdout.strip() else ""
+            return True, f"Connection successful. Hostname: {hostname}" if hostname else "Connection successful."
+        err = result.stderr.strip() or "SSH connection failed."
+        return False, err[:300]
+    except subprocess.TimeoutExpired:
+        return False, "Connection timed out."
+    except Exception as e:
+        return False, str(e)[:300]
+
+
 def get_all_workstations():
+    from database import get_enabled_workstations
+    workstations = get_enabled_workstations()
     return [
-        get_workstation_info(name, alias)
-        for name, alias in WORKSTATIONS.items()
+        get_workstation_info(ws["name"], ws["ssh_alias"])
+        for ws in workstations
     ]
 
 
@@ -176,19 +197,7 @@ uname -m
         return f"{gib:.1f} GiB"
 
     try:
-        result = subprocess.run(
-            [
-                "ssh",
-                "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=5",
-                ssh_alias,
-                command
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            **_NO_WINDOW
-        )
+        result = _ssh_run(ssh_alias, command)
 
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "SSH command failed")
@@ -231,8 +240,9 @@ uname -m
 
 
 def get_all_inventory():
+    from database import get_active_workstations
+    workstations = get_active_workstations()
     return [
-        get_workstation_inventory(name, alias)
-        for name, alias in WORKSTATIONS.items()
+        get_workstation_inventory(ws["name"], ws["ssh_alias"])
+        for ws in workstations
     ]
-

@@ -50,17 +50,25 @@ from flask_login import (
 
 from dotenv import load_dotenv
 
-from ssh_monitor import get_all_workstations
+from ssh_monitor import get_all_workstations, test_ssh_connection
 
 from database import (
+    init_database,
     get_workstations,
     get_monitoring_history,
-    get_last_collection_times
+    get_last_collection_times,
+    get_managed_workstations,
+    add_workstation,
+    update_workstation,
+    archive_workstation,
+    set_workstation_monitoring,
+    get_workstation_by_id
 )
 
 from alerts import (
     get_alerts,
     get_active_alert_count,
+    resolve_all_alerts_for_workstation,
     RAM_WARNING,
     RAM_CRITICAL,
     DISK_WARNING,
@@ -103,6 +111,7 @@ app.config["SECRET_KEY"] = os.environ["SECRET_KEY"]
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
+init_database()
 init_users()
 init_notifications()
 
@@ -623,6 +632,102 @@ def notification_settings_page():
         alert_types=ALERT_TYPES,
         notification_logs=logs
     )
+# ==========================================
+# WORKSTATION MANAGEMENT (ADMIN)
+# ==========================================
+
+@app.route("/workstations")
+@login_required
+def workstations_page():
+    q = request.args.get("q", "").strip()
+    workstations = get_managed_workstations(q)
+    total = len(workstations)
+    online = len([w for w in workstations if w.get("status") == "Online"])
+    offline = len([w for w in workstations if w.get("status") == "Offline"])
+    return render_template(
+        "workstations.html",
+        workstations=workstations,
+        total=total,
+        online=online,
+        offline=offline,
+        q=q
+    )
+
+
+@app.route("/workstations/add", methods=["POST"])
+@admin_required
+def add_workstation_route():
+    verify_csrf()
+    name = request.form.get("name", "")
+    ssh_alias = request.form.get("ssh_alias", "")
+    description = request.form.get("description", "")
+    success, message, _wid = add_workstation(name, ssh_alias, description)
+    if success:
+        ok, test_msg = test_ssh_connection(ssh_alias.strip())
+        if ok:
+            message = f"{message} SSH test: {test_msg}"
+        else:
+            message = f"{message} SSH test failed: {test_msg}. You can fix the SSH config and use Test."
+    flash(message, "success" if success else "error")
+    return redirect(url_for("workstations_page"))
+
+
+@app.route("/workstations/<int:ws_id>/edit", methods=["POST"])
+@admin_required
+def edit_workstation_route(ws_id):
+    verify_csrf()
+    name = request.form.get("name", "")
+    ssh_alias = request.form.get("ssh_alias", "")
+    description = request.form.get("description", "")
+    success, message = update_workstation(ws_id, name, ssh_alias, description)
+    flash(message, "success" if success else "error")
+    return redirect(url_for("workstations_page"))
+
+
+@app.route("/workstations/<int:ws_id>/delete", methods=["POST"])
+@admin_required
+def delete_workstation_route(ws_id):
+    verify_csrf()
+    ws = get_workstation_by_id(ws_id)
+    if ws is None:
+        flash("Workstation not found.", "error")
+        return redirect(url_for("workstations_page"))
+    success, message = archive_workstation(ws_id)
+    if success:
+        resolve_all_alerts_for_workstation(ws["name"])
+    flash(message, "success" if success else "error")
+    return redirect(url_for("workstations_page"))
+
+
+@app.route("/workstations/<int:ws_id>/toggle-monitoring", methods=["POST"])
+@admin_required
+def toggle_workstation_monitoring_route(ws_id):
+    verify_csrf()
+    ws = get_workstation_by_id(ws_id)
+    if ws is None:
+        flash("Workstation not found.", "error")
+        return redirect(url_for("workstations_page"))
+    enable = request.form.get("enabled") == "1"
+    success, message = set_workstation_monitoring(ws_id, enable)
+    if success and not enable:
+        resolve_all_alerts_for_workstation(ws["name"])
+        message = "Monitoring disabled."
+    elif success:
+        message = "Monitoring enabled."
+    flash(message, "success" if success else "error")
+    return redirect(url_for("workstations_page"))
+
+
+@app.route("/workstations/<int:ws_id>/test", methods=["POST"])
+@admin_required
+def test_workstation_route(ws_id):
+    verify_csrf()
+    ws = get_workstation_by_id(ws_id)
+    if ws is None:
+        return jsonify({"ok": False, "message": "Workstation not found."}), 404
+    ok, message = test_ssh_connection(ws["ssh_alias"])
+    return jsonify({"ok": ok, "message": message})
+
 # ACCESS DENIED
 # ==========================================
 

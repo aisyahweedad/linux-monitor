@@ -2425,3 +2425,9 @@ html[data-theme="dark"] .ws-card:hover {
 .comparison-metric-name { font-weight: 600; color: var(--muted); width: 180px; }
 .compare-num { font-weight: 700; color: var(--text); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
 .compare-bar { max-width: 320px; }
+.ws-edit-details { position: relative; display: inline-block; }
+.ws-edit-details summary::-webkit-details-marker { display: none; }
+.ws-edit-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: 320px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+.ws-edit-pop label { font-size: 12px; margin-bottom: 4px; }
+.ws-edit-pop input { padding: 9px 10px; font-size: 13px; }
+@media (max-width: 700px) { .ws-edit-pop { position: static; width: 100%; margin-top: 8px; } }
