@@ -37,7 +37,7 @@
     <p class="muted" style="margin-bottom:16px;">Register a new Linux workstation. The workstation must be reachable via SSH and have key-based authentication configured on this server.</p>
     <form action="{{ url_for('add_workstation_route') }}" method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <div class="form-grid">
+        <div class="form-grid" style="grid-template-columns: 1fr;">
             <div>
                 <label>Workstation name</label>
                 <input type="text" name="name" maxlength="64" placeholder="e.g. Workstation 3" required>
