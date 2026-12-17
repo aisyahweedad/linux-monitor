@@ -2445,3 +2445,8 @@ html[data-theme="dark"] .ws-card:hover {
 #editWsModal .modal h2 { margin-bottom: 14px; }
 #editWsModal .modal label { font-size: 13px; margin-bottom: 6px; }
 #editWsModal .modal-actions { margin-top: 18px; }
+.user-action-dropdown { min-width: 210px; padding: 10px; }
+.user-role-form { display: flex; flex-direction: column; gap: 8px; }
+.user-action-label { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+.user-action-dropdown select { width: 100%; padding: 8px 10px; font-size: 13px; }
+.ws-action-divider { height: 1px; margin: 8px 2px; background: var(--border); }
