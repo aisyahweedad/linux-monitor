@@ -2431,3 +2431,17 @@ html[data-theme="dark"] .ws-card:hover {
 .ws-edit-pop label { font-size: 12px; margin-bottom: 4px; }
 .ws-edit-pop input { padding: 9px 10px; font-size: 13px; }
 @media (max-width: 700px) { .ws-edit-pop { position: static; width: 100%; margin-top: 8px; } }
+.ws-actions-wrap { position: relative; min-width: 48px; }
+.ws-action-menu { position: relative; display: inline-block; }
+.ws-action-menu summary::-webkit-details-marker { display: none; }
+.action-menu-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; list-style: none; }
+.action-menu-btn:hover { color: var(--text); background: var(--surface-3); border-color: var(--border-strong); }
+.ws-action-dropdown { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; min-width: 190px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); }
+.ws-action-item { display: block; width: 100%; padding: 9px 10px; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); text-align: left; background: transparent; border: none; border-radius: 7px; cursor: pointer; }
+.ws-action-item:hover { background: var(--surface-3); }
+.ws-action-item.danger { color: var(--red); }
+.ws-action-item.danger:hover { background: var(--red-soft); }
+#editWsModal .modal { text-align: left; width: min(460px, calc(100% - 32px)); }
+#editWsModal .modal h2 { margin-bottom: 14px; }
+#editWsModal .modal label { font-size: 13px; margin-bottom: 6px; }
+#editWsModal .modal-actions { margin-top: 18px; }
